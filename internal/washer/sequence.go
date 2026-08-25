@@ -20,13 +20,7 @@ func Run(ctx context.Context, sequence Sequence, executor Executor, now func() t
 	for index := range result.Steps {
 		select {
 		case <-ctx.Done():
-			result.Current = index
-			result = result.Cancel(now())
-			for _, step := range result.Steps[:index+1] {
-				if err := executor.Safe(context.Background(), step); err != nil {
-					return result, fmt.Errorf("wash safe reset: %w", err)
-				}
-			}
+			result = cancelSequence(result, index, now, executor)
 			return result, ctx.Err()
 		default:
 		}
@@ -34,6 +28,14 @@ func Run(ctx context.Context, sequence Sequence, executor Executor, now func() t
 		result.Steps[index].State = StepRunning
 		result.Steps[index].StartedAt = now().UTC()
 		if err := executor.Apply(ctx, result.Steps[index]); err != nil {
+			// A cancel arriving mid-step surfaces as ctx.Err() from Apply.
+			// Treat that as a shutdown rather than a process failure so the
+			// partially-driven devices get a Safe reset instead of being
+			// abandoned mid-cycle on a retired batch.
+			if ctx.Err() != nil {
+				result = cancelSequence(result, index, now, executor)
+				return result, ctx.Err()
+			}
 			result = result.FailCurrent(err, now())
 			return result, err
 		}
@@ -44,6 +46,23 @@ func Run(ctx context.Context, sequence Sequence, executor Executor, now func() t
 	result.State = StepSucceeded
 	result.CompletedAt = now().UTC()
 	return result, nil
+}
+
+// cancelSequence marks the in-flight and pending steps as canceled and runs a
+// Safe reset on every step that had been started or was about to run, so that
+// devices driven by a retired batch (filtrate pump, shower banks) are returned
+// to a safe state instead of continuing on their old cadence. Mirrors the
+// pre-cancel Current so Sequence.Cancel walks the right tail of the steps.
+func cancelSequence(sequence Sequence, index int, now func() time.Time, executor Executor) Sequence {
+	result := sequence.Clone()
+	result.Current = index
+	result = result.Cancel(now())
+	for safe := 0; safe <= index && safe < len(result.Steps); safe++ {
+		if err := executor.Safe(context.Background(), result.Steps[safe]); err != nil {
+			result.Steps[safe].Error = fmt.Sprintf("wash safe reset: %s", err)
+		}
+	}
+	return result
 }
 
 type MemoryExecutor struct {

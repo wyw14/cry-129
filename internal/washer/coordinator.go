@@ -43,8 +43,11 @@ func (c *Coordinator) Start(ctx context.Context, campaign model.Campaign, steps 
 		c.mu.Unlock()
 		return Sequence{}, err
 	}
-	workerContext := context.WithoutCancel(ctx)
-	cancel := func() {}
+	// The wash sequence outlives the request that started it, so detach from
+	// the caller's cancellation chain while keeping a private cancel handle.
+	// Abort relies on this handle to propagate campaign shutdown into the
+	// worker; a no-op here would leave shower banks cycling a retired batch.
+	workerContext, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	work := &execution{cancel: cancel, done: make(chan struct{}), sequence: sequence}
 	c.executions[campaign.ID] = work
 	c.mu.Unlock()
