@@ -81,6 +81,12 @@ func (c *Coordinator) Start(campaignID uuid.UUID, rate float64) (State, error) {
 		if !exists || proof.State != interlock.DeviceStopped {
 			return State{}, fmt.Errorf("conveyor %s lacks current stop proof", state.Conveyor)
 		}
+		// The interlock proof must also belong to this epoch; a stop record left
+		// from the prior cycle must not satisfy the barrier while the conveyor
+		// coasts down after restart.
+		if !proof.ValidFor(state.Conveyor, state.Epoch, interlock.DeviceStopped) {
+			return State{}, fmt.Errorf("conveyor %s stop proof is not for epoch %d", state.Conveyor, state.Epoch)
+		}
 	}
 	started, err := state.Start(rate, c.now())
 	if err != nil {
