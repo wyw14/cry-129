@@ -37,11 +37,16 @@ func (c *Coordinator) Connect(campaignID uuid.UUID, release quality.Release) (Ro
 	if !release.ActiveFor(campaignID, route.IntervalID, release.RevisionID) {
 		return Route{}, fmt.Errorf("quality release does not cover liquor route")
 	}
-	if err := c.board.Record(interlock.Proof{Device: route.RecoveryValve, State: interlock.DeviceOpen, Epoch: route.Epoch, ObservedAt: c.now().UTC()}); err != nil {
-		return Route{}, err
-	}
+	// The old branch must be isolated and the pressure stable (RouteConnecting)
+	// before the recovery main can open. Validate the transition first so a
+	// rejected connect never leaves the recovery valve recorded as open.
 	updated, err := route.Connect(c.now())
 	if err != nil {
+		return Route{}, err
+	}
+	// Interlock safeguard: require the source valve to be closed before
+	// recording the recovery valve open, then commit the route transition.
+	if err := interlock.RequireClosedBeforeOpen(c.board, route.SourceValve, route.RecoveryValve, route.Epoch, c.now()); err != nil {
 		return Route{}, err
 	}
 	c.routes[campaignID] = updated

@@ -80,8 +80,8 @@ func (r Route) MarkIsolated(pressureStable bool, now time.Time) (Route, error) {
 }
 
 func (r Route) Connect(now time.Time) (Route, error) {
-	if r.State != RouteConnecting && r.State != RouteIsolating {
-		return Route{}, fmt.Errorf("liquor route cannot connect before isolation")
+	if r.State != RouteConnecting {
+		return Route{}, fmt.Errorf("liquor route cannot connect before isolation and pressure stability")
 	}
 	r.Direction = r.Requested
 	r.State = RouteStable
